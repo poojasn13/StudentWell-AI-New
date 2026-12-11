@@ -152,34 +152,6 @@ def _analytics_panel(manager: ConversationManager):
             </div>""", unsafe_allow_html=True)
         st.markdown("</div>", unsafe_allow_html=True)
 
-    # Turn timeline
-    turns = manager.session.turns
-    if turns:
-        st.markdown("""<div style='background:#161b27;border:1px solid #2a3449;border-radius:12px;
-                    padding:14px 16px;margin-bottom:10px;'>
-          <div style='font-size:10px;font-weight:700;color:#4b5563;
-                      letter-spacing:.08em;margin-bottom:10px;'>🔄 TURN TIMELINE</div>
-        """, unsafe_allow_html=True)
-        for t in turns[-6:]:
-            em      = t.emotion
-            color   = EMOTION_COLOR.get(em, "#64748b")
-            bg      = EMOTION_BG.get(em, "#1e293b")
-            emoji   = EMOTION_EMOJI.get(em, "")
-            conf    = f"{t.confidence:.0%}" if t.confidence else ""
-            preview = (t.user_message[:25] + "…") if len(t.user_message) > 25 else t.user_message
-            st.markdown(f"""
-            <div style='display:flex;align-items:center;gap:5px;margin-bottom:5px;
-                        background:{bg};border-radius:7px;padding:5px 8px;
-                        border-left:3px solid {color};'>
-              <span style='font-size:10px;color:#374151;min-width:16px;'>#{t.turn_number}</span>
-              <span style='font-size:11px;color:#94a3b8;flex:1;overflow:hidden;
-                           text-overflow:ellipsis;white-space:nowrap;'>{preview}</span>
-              <span style='font-size:10px;background:{color}22;color:{color};
-                           border-radius:10px;padding:1px 6px;white-space:nowrap;'>{emoji} {em}</span>
-              <span style='font-size:10px;color:#374151;'>{conf}</span>
-            </div>""", unsafe_allow_html=True)
-        st.markdown("</div>", unsafe_allow_html=True)
-
     # Safety
     sc = manager.safety_trigger_count
     if sc > 0:
@@ -188,7 +160,7 @@ def _analytics_panel(manager: ConversationManager):
           <div style='font-size:12px;color:#fca5a5;'>🛡️ Safety triggers: <b>{sc}</b></div>
         </div>""", unsafe_allow_html=True)
 
-    # Ratings from DB
+    # Ratings — shown directly inside analytics, always visible
     _ratings_summary()
 
     # Clear button
@@ -283,41 +255,80 @@ def _rating_widget(manager: ConversationManager, messages: list):
     if not has_reply:
         return
 
-    with st.expander("⭐ Rate the last response", expanded=False):
-        st.caption("Rate the quality of the last response (1 = poor, 5 = excellent).")
-        c1, c2, c3, c4 = st.columns(4)
-        emp  = c1.select_slider("🤝 Empathy",    [1,2,3,4,5], value=3, key="r_emp")
-        rel  = c2.select_slider("🎯 Relevance",  [1,2,3,4,5], value=3, key="r_rel")
-        use  = c3.select_slider("💡 Usefulness", [1,2,3,4,5], value=3, key="r_use")
-        tone = c4.select_slider("🗣 Tone",        [1,2,3,4,5], value=3, key="r_tone")
-        fb   = st.text_input("Comments (optional)", key="r_feedback",
-                             placeholder="What worked well or could be better?")
-        system = st.radio("Which response are you rating?",
-                          ["emotion_aware","normal"],
-                          format_func=lambda x: "✨ Emotion-Aware" if x=="emotion_aware" else "🤖 Normal",
-                          horizontal=True, key="r_system")
+    # Track submission state so the widget resets cleanly after save
+    if "rating_submitted" not in st.session_state:
+        st.session_state["rating_submitted"] = False
+    if "rating_error" not in st.session_state:
+        st.session_state["rating_error"] = ""
 
-        if st.button("Submit Rating ✓", key="submit_rating_btn", type="primary",
-                     use_container_width=True):
-            last = manager.session.turns
-            emotion = last[-1].emotion if last else "neutral"
-            last_dual = next((m for m in reversed(messages) if m.get("type") == "dual"), {})
-            last_q    = last_dual.get("user", "")
-            last_r    = last_dual.get("resp_aware","") if system=="emotion_aware" else last_dual.get("resp_normal","")
+    with st.expander("⭐ Rate the last response", expanded=False):
+
+        # Show success banner if just submitted
+        if st.session_state["rating_submitted"]:
+            st.success("✅ Rating saved! Analytics updated above.")
+            if st.button("Rate another response", key="rate_again_btn"):
+                st.session_state["rating_submitted"] = False
+                st.session_state["rating_error"]     = ""
+                st.rerun()
+            return
+
+        if st.session_state["rating_error"]:
+            st.error(st.session_state["rating_error"])
+
+        st.caption("Rate the quality of the last response (1 = poor, 5 = excellent).")
+
+        # Use a form so all widgets submit together atomically
+        with st.form(key="rating_form", clear_on_submit=True):
+            c1, c2, c3, c4 = st.columns(4)
+            emp  = c1.select_slider("🤝 Empathy",    options=[1,2,3,4,5], value=3)
+            rel  = c2.select_slider("🎯 Relevance",  options=[1,2,3,4,5], value=3)
+            use  = c3.select_slider("💡 Usefulness", options=[1,2,3,4,5], value=3)
+            tone = c4.select_slider("🗣 Tone",        options=[1,2,3,4,5], value=3)
+
+            fb = st.text_input("Comments (optional)",
+                               placeholder="What worked well or could be better?")
+
+            system = st.radio(
+                "Which response are you rating?",
+                options=["emotion_aware", "normal"],
+                format_func=lambda x: "✨ Emotion-Aware" if x == "emotion_aware" else "🤖 Normal",
+                horizontal=True,
+            )
+
+            submitted = st.form_submit_button(
+                "Submit Rating ✓", type="primary", use_container_width=True
+            )
+
+        if submitted:
+            last_turns = manager.session.turns
+            emotion    = last_turns[-1].emotion if last_turns else "neutral"
+            last_dual  = next((m for m in reversed(messages) if m.get("type") == "dual"), {})
+            last_q     = last_dual.get("user", "")
+            last_r     = (last_dual.get("resp_aware", "") if system == "emotion_aware"
+                          else last_dual.get("resp_normal", ""))
             try:
                 init_db()
-                eid = save_rating(
-                    session_id=manager.session_id, system=system,
-                    empathy_rating=emp, relevance_rating=rel,
-                    usefulness_rating=use, tone_rating=tone,
-                    turn_number=manager.turn_count,
-                    user_message=last_q, response_text=last_r[:500],
-                    emotion=emotion, feedback_text=fb, is_demo=False,
+                save_rating(
+                    session_id        = manager.session_id,
+                    system            = system,
+                    empathy_rating    = emp,
+                    relevance_rating  = rel,
+                    usefulness_rating = use,
+                    tone_rating       = tone,
+                    turn_number       = manager.turn_count,
+                    user_message      = last_q,
+                    response_text     = last_r[:500],
+                    emotion           = emotion,
+                    feedback_text     = fb,
+                    is_demo           = False,
                 )
-                st.success(f"✅ Rating saved!")
+                st.session_state["rating_submitted"] = True
+                st.session_state["rating_error"]     = ""
                 st.rerun()
             except Exception as e:
-                st.error(f"Could not save: {e}")
+                st.session_state["rating_error"]     = f"Could not save rating: {e}"
+                st.session_state["rating_submitted"] = False
+                st.rerun()
 
 
 # ── Dual response renderer ────────────────────────────────────────────────────

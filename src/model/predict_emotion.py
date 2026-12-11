@@ -32,19 +32,28 @@ Design
 
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Optional
 
 import torch
 import torch.nn.functional as F
 from transformers import DistilBertForSequenceClassification, DistilBertTokenizerFast
+from dotenv import load_dotenv
+
+load_dotenv()
 
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
+# Local path used when running on your own machine (model weights present).
+# On Streamlit Cloud the local path won't exist, so the predictor falls back
+# to loading from Hugging Face Hub using HF_MODEL_REPO (set in secrets/env).
 
 MODEL_DIR      = Path("models/distilbert_emotion")
 LABEL_MAP_FILE = Path("data/processed/label_map.json")
+HF_MODEL_REPO  = os.environ.get("HF_MODEL_REPO", "")   # e.g. "youruser/studentwell-emotion"
+HF_TOKEN       = os.environ.get("HF_TOKEN", "")        # needed if repo is private
 
 CONTEXT_TOKEN       = "[CONVERSATION CONTEXT]"
 MESSAGE_TOKEN       = "[CURRENT MESSAGE]"
@@ -90,36 +99,37 @@ class EmotionPredictor:
         return torch.device("cpu")
 
     def _load(self):
-        if not self.model_dir.exists():
+        use_local = self.model_dir.exists()
+        source    = str(self.model_dir) if use_local else (HF_MODEL_REPO or None)
+
+        if not source:
             raise FileNotFoundError(
-                f"Model not found at {self.model_dir}. "
-                "Run src/model/train_classifier.py first."
+                f"Model not found at {self.model_dir} and HF_MODEL_REPO is not set. "
+                "Either train locally (python run_pipeline.py) or set HF_MODEL_REPO."
             )
 
-        log.info(f"Loading emotion model from {self.model_dir} on {self.device}")
+        hf_kwargs = {"token": HF_TOKEN} if (HF_TOKEN and not use_local) else {}
+        log.info(f"Loading emotion model from {'local' if use_local else 'HuggingFace Hub: ' + source} on {self.device}")
 
-        # Label map — try model dir first, fall back to processed dir
-        label_map_path = self.model_dir / "label_map.json"
-        if not label_map_path.exists():
-            label_map_path = LABEL_MAP_FILE
-        with open(label_map_path) as f:
-            data = json.load(f)
+        if use_local:
+            label_map_path = self.model_dir / "label_map.json"
+            if not label_map_path.exists():
+                label_map_path = LABEL_MAP_FILE
+            with open(label_map_path) as f:
+                data = json.load(f)
+        else:
+            from huggingface_hub import hf_hub_download
+            lm_path = hf_hub_download(repo_id=source, filename="label_map.json", **hf_kwargs)
+            with open(lm_path) as f:
+                data = json.load(f)
+
         self.label2id = data["label2id"]
         self.id2label = {int(k): v for k, v in data["id2label"].items()}
 
-        self.tokenizer = DistilBertTokenizerFast.from_pretrained(str(self.model_dir))
-        self.model     = DistilBertForSequenceClassification.from_pretrained(
-            str(self.model_dir)
-        )
-        self.model = self.model.to(self.device)
+        self.tokenizer = DistilBertTokenizerFast.from_pretrained(source, **hf_kwargs)
+        self.model     = DistilBertForSequenceClassification.from_pretrained(source, **hf_kwargs)
+        self.model     = self.model.to(self.device)
         self.model.eval()
-
-        # Also save label map next to model for portability
-        label_map_dest = self.model_dir / "label_map.json"
-        if not label_map_dest.exists():
-            import shutil
-            shutil.copy(str(LABEL_MAP_FILE), str(label_map_dest))
-
         log.info("Emotion model loaded successfully.")
 
     # ------------------------------------------------------------------

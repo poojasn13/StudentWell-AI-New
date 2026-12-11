@@ -13,6 +13,8 @@ __pycache__/
 # Environment variables and secrets
 .env
 .env.*
+# Streamlit secrets (never commit — add via Streamlit Cloud UI)
+.streamlit/secrets.toml
 
 # Hugging Face cache
 .cache/
