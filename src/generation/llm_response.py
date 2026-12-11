@@ -36,7 +36,7 @@ log = logging.getLogger(__name__)
 # Config
 # ---------------------------------------------------------------------------
 
-GROQ_MODEL      = "llama-3.3-70b-versatile"
+GROQ_MODEL      = "qwen/qwen3.8-27b"
 TEMPERATURE     = 0.7
 TOP_P           = 0.9
 MAX_TOKENS      = 1536    # enough for a thorough emotion-aware response (~300-350 words)
