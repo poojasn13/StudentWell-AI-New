@@ -97,31 +97,37 @@ class EmotionPredictor:
         return torch.device("cpu")
 
     def _load(self):
-        # Read secrets at runtime (not module import time) so Streamlit Cloud
-        # secrets are available when this method is called.
+        # Read secrets at runtime so Streamlit Cloud secrets are available.
         hf_repo  = os.environ.get("HF_MODEL_REPO", "")
         hf_token = os.environ.get("HF_TOKEN", "")
 
         # Also check Streamlit secrets directly as a fallback
-        if not hf_repo or not hf_token:
-            try:
-                import streamlit as st
-                hf_repo  = hf_repo  or st.secrets.get("HF_MODEL_REPO", "")
-                hf_token = hf_token or st.secrets.get("HF_TOKEN", "")
-            except Exception:
-                pass
+        try:
+            import streamlit as st
+            hf_repo  = hf_repo  or st.secrets.get("HF_MODEL_REPO", "")
+            hf_token = hf_token or st.secrets.get("HF_TOKEN", "")
+        except Exception:
+            pass
 
-        use_local = self.model_dir.exists()
-        source    = str(self.model_dir) if use_local else (hf_repo or None)
+        # Check for actual model weights — not just the directory.
+        # The directory exists in the repo but model.safetensors is gitignored.
+        weights_file = (self.model_dir / "model.safetensors")
+        alt_weights  = (self.model_dir / "pytorch_model.bin")
+        use_local    = weights_file.exists() or alt_weights.exists()
 
-        if not source:
+        if use_local:
+            source    = str(self.model_dir)
+            hf_kwargs = {}
+            log.info(f"Loading emotion model from local: {source} on {self.device}")
+        elif hf_repo:
+            source    = hf_repo
+            hf_kwargs = {"token": hf_token} if hf_token else {}
+            log.info(f"Loading emotion model from HuggingFace Hub: {source} on {self.device}")
+        else:
             raise FileNotFoundError(
-                f"Model not found at {self.model_dir} and HF_MODEL_REPO is not set. "
-                "Either train locally (python run_pipeline.py) or set HF_MODEL_REPO in secrets."
+                f"Model weights not found at {self.model_dir} and HF_MODEL_REPO is not set. "
+                "Set HF_MODEL_REPO in Streamlit secrets."
             )
-
-        hf_kwargs = {"token": hf_token} if (hf_token and not use_local) else {}
-        log.info(f"Loading emotion model from {'local' if use_local else 'HuggingFace Hub: ' + source} on {self.device}")
 
         if use_local:
             label_map_path = self.model_dir / "label_map.json"
