@@ -52,8 +52,6 @@ load_dotenv()
 
 MODEL_DIR      = Path("models/distilbert_emotion")
 LABEL_MAP_FILE = Path("data/processed/label_map.json")
-HF_MODEL_REPO  = os.environ.get("HF_MODEL_REPO", "")   # e.g. "youruser/studentwell-emotion"
-HF_TOKEN       = os.environ.get("HF_TOKEN", "")        # needed if repo is private
 
 CONTEXT_TOKEN       = "[CONVERSATION CONTEXT]"
 MESSAGE_TOKEN       = "[CURRENT MESSAGE]"
@@ -99,16 +97,30 @@ class EmotionPredictor:
         return torch.device("cpu")
 
     def _load(self):
+        # Read secrets at runtime (not module import time) so Streamlit Cloud
+        # secrets are available when this method is called.
+        hf_repo  = os.environ.get("HF_MODEL_REPO", "")
+        hf_token = os.environ.get("HF_TOKEN", "")
+
+        # Also check Streamlit secrets directly as a fallback
+        if not hf_repo or not hf_token:
+            try:
+                import streamlit as st
+                hf_repo  = hf_repo  or st.secrets.get("HF_MODEL_REPO", "")
+                hf_token = hf_token or st.secrets.get("HF_TOKEN", "")
+            except Exception:
+                pass
+
         use_local = self.model_dir.exists()
-        source    = str(self.model_dir) if use_local else (HF_MODEL_REPO or None)
+        source    = str(self.model_dir) if use_local else (hf_repo or None)
 
         if not source:
             raise FileNotFoundError(
                 f"Model not found at {self.model_dir} and HF_MODEL_REPO is not set. "
-                "Either train locally (python run_pipeline.py) or set HF_MODEL_REPO."
+                "Either train locally (python run_pipeline.py) or set HF_MODEL_REPO in secrets."
             )
 
-        hf_kwargs = {"token": HF_TOKEN} if (HF_TOKEN and not use_local) else {}
+        hf_kwargs = {"token": hf_token} if (hf_token and not use_local) else {}
         log.info(f"Loading emotion model from {'local' if use_local else 'HuggingFace Hub: ' + source} on {self.device}")
 
         if use_local:
