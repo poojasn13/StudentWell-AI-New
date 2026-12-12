@@ -45,8 +45,9 @@ def _get_predictor():
         try:
             from src.model.predict_emotion import EmotionPredictor
             st.session_state["emotion_predictor"] = EmotionPredictor()
-        except FileNotFoundError:
+        except Exception as e:
             st.session_state["emotion_predictor"] = None
+            st.session_state["predictor_error"] = str(e)
     return st.session_state["emotion_predictor"]
 
 def _get_messages() -> list:
@@ -406,8 +407,7 @@ def render():
 
     available, ollama_msg = check_ollama_available()
     if not available:
-        st.error(f"⚠️ Ollama not running — {ollama_msg}")
-        st.info("Open a terminal and run: `ollama serve`")
+        st.error(f"⚠️ Groq API not available — {ollama_msg}")
         st.stop()
 
     predictor = _get_predictor()
@@ -422,11 +422,12 @@ def render():
 
         # Classifier chip
         if predictor is None:
-            st.markdown("""<div style='background:#1c1500;border:1px solid #ca8a04;
+            err = st.session_state.get("predictor_error", "")
+            st.markdown(f"""<div style='background:#1c1500;border:1px solid #ca8a04;
                 border-radius:9px;padding:9px 12px;margin-bottom:4px;
                 font-size:11.5px;color:#fbbf24;'>
-                ⚠️ Classifier not trained<br>
-                <span style='font-size:10px;color:#6b7280;'>Run: python run_pipeline.py</span>
+                ⚠️ Classifier not loaded<br>
+                <span style='font-size:10px;color:#6b7280;'>{err[:120] if err else "Model unavailable — running in neutral mode"}</span>
               </div>""", unsafe_allow_html=True)
         else:
             st.markdown("""<div style='background:#052010;border:1px solid #22c55e;
